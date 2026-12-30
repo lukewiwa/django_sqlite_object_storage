@@ -124,3 +124,5 @@ The `SQLITE_OBJECT_STORAGE_*` settings are gone. Bucket name becomes `BUCKET`, a
 make test      # starts RustFS in Docker and runs the tests against it
 make test-all  # the same, on every supported Python and Django
 ```
+
+There are also a few tests that run on real Lambda and S3. See [aws/README.md](aws/README.md).

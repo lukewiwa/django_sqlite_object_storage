@@ -1,0 +1,32 @@
+name: Test on AWS
+
+# Only by hand, only from main, and only once approved: the last two are rules
+# on the aws-test environment. Never trigger this from a pull request.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: test-aws
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    environment: aws-test
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Pinned to commits because a hijacked tag here would get our credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: make lambda
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - run: uv run pytest aws -v -s

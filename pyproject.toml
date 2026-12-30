@@ -32,6 +32,7 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6.1", "tox>=4.22", "tox-uv>=1.11.2"]
+infra = ["aws-cdk-lib>=2.280"]
 
 [tool.ruff.lint]
 # Spelled out because ruff's defaults change between releases.

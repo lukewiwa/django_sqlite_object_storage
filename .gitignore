@@ -150,3 +150,7 @@ cython_debug/
 #.idea/
 
 .vscode/
+
+# CDK
+cdk.out/
+cdk.context.json
