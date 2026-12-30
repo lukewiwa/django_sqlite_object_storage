@@ -17,7 +17,7 @@ from django.db import (
 )
 
 from django_sqlite_object_storage.exceptions import ObjectStorageError, WriteConflict
-from django_sqlite_object_storage.replica import Replica, load
+from django_sqlite_object_storage.replica import PortableImage, Replica, load, portable
 from django_sqlite_object_storage.storage import NotModified, Storage
 from tests.testapp.models import Author, Book
 
@@ -122,6 +122,28 @@ class TestStorage:
             Storage.from_settings(options, "db.sqlite3")
 
 
+class TestPortableImage:
+    def read(self, stream, size):
+        chunks = []
+        while chunk := stream.read(size):
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    @pytest.mark.parametrize("size", [1, 7, 18, 19, 20, 4096])
+    def test_reads_the_same_as_portable(self, size):
+        image = bytes(range(256)) * 20
+        assert self.read(PortableImage(image), size) == portable(image)
+
+    def test_rereads_after_seeking(self):
+        image = bytes(range(256)) * 20
+        stream = PortableImage(image)
+        self.read(stream, 100)
+        assert stream.seek(0) == 0
+        assert self.read(stream, 100) == portable(image)
+        stream.seek(-10, 2)
+        assert stream.read() == image[-10:]
+
+
 class TestSync:
     def test_migrate_from_nothing(self, db, storage):
         assert stored_names(storage) == []
@@ -131,6 +153,16 @@ class TestSync:
         Author.objects.create(name="Ann")
         assert stored_names(storage) == ["Ann"]
         assert names("other") == ["Ann"]
+
+    def test_large_database_round_trips(self, db, storage):
+        # Several of the download's chunks, and a write that's streamed up.
+        Author.objects.bulk_create(
+            Author(name=f"{i:04}" + "x" * 90) for i in range(30_000)
+        )
+        image = storage.fetch().image
+        assert len(image) > 3 << 20
+        assert image[18:20] == b"\x01\x01"  # uploaded without the WAL flags
+        assert len(names("other")) == 30_000
 
     def test_machines_take_turns(self, db):
         Author.objects.create(name="Ann")
@@ -157,9 +189,9 @@ class TestSync:
         forget.assert_not_called()
 
     def test_request_that_only_writes_checks_once(self, db):
-        with count_calls("fetch") as fetch, transaction.atomic():
+        with count_calls("download") as download, transaction.atomic():
             Author.objects.create(name="Ann")
-        assert fetch.call_count == 1
+        assert download.call_count == 1
 
     def test_atomic_block_uploads_once(self, db, storage):
         with count_calls("store") as store, transaction.atomic():

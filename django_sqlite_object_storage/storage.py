@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from .exceptions import ObjectStorageError, WriteConflict
 logger = logging.getLogger(__name__)
 
 COMMIT_ID = "commit-id"
+CHUNK = 1 << 20
 DEFAULT_CLIENT_CONFIG = Config(
     connect_timeout=5,
     read_timeout=30,
@@ -41,7 +43,7 @@ def get_client(options):
 
 @dataclass(frozen=True)
 class Snapshot:
-    image: bytes
+    image: bytes | None
     etag: str
 
 
@@ -81,9 +83,24 @@ class Storage:
 
     def fetch(self, *, unless=None, version_id=None):
         """
-        Download the database. Returns None if there isn't one, or raises
-        NotModified if its ETag still matches `unless`.
+        Download the database into memory. Returns None if there isn't one, or
+        raises NotModified if its ETag still matches `unless`.
         """
+        return self._get(lambda body: body.read(), unless=unless, version_id=version_id)
+
+    def download(self, path, *, unless=None):
+        """
+        Like fetch(), but streams the database into the file at `path` and
+        returns a Snapshot with no image, so it never all sits in memory.
+        """
+
+        def save(body):
+            with open(path, "wb") as f:
+                shutil.copyfileobj(body, f, CHUNK)
+
+        return self._get(save, unless=unless)
+
+    def _get(self, read, *, unless=None, version_id=None):
         params = dict(self.location)
         if unless:
             params["IfNoneMatch"] = unless
@@ -91,7 +108,7 @@ class Storage:
             params["VersionId"] = version_id
         try:
             response = self.client.get_object(**params)
-            return Snapshot(response["Body"].read(), response["ETag"])
+            return Snapshot(read(response["Body"]), response["ETag"])
         except ClientError as e:
             status = e.response["ResponseMetadata"]["HTTPStatusCode"]
             if status == 304:

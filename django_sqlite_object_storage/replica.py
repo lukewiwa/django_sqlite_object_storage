@@ -7,6 +7,7 @@ that goes wrong before then is an ordinary rollback.
 """
 
 import fcntl
+import io
 import logging
 import os
 import sqlite3
@@ -21,13 +22,51 @@ from .storage import NotModified
 
 logger = logging.getLogger(__name__)
 
+# Bytes 18 and 19 of the SQLite header are the WAL flags. An image is complete
+# without its WAL, and SQLite can't open it in memory with them set.
+WAL_FLAGS = slice(18, 20)
+NO_WAL = b"\x01\x01"
+
 
 def portable(image):
+    """A copy of the image with the WAL flags cleared."""
+    return image[: WAL_FLAGS.start] + NO_WAL + image[WAL_FLAGS.stop :]
+
+
+class PortableImage(io.RawIOBase):
     """
-    Clear the WAL flags in the SQLite header (bytes 18 and 19). The image is
-    complete without a WAL, and SQLite can't open it in memory with them set.
+    portable(image) as a file, without copying it. A write then peaks at twice
+    the database's size in memory, which is what serialize() itself needs.
     """
-    return image[:18] + b"\x01\x01" + image[20:]
+
+    def __init__(self, image):
+        self._view = memoryview(image)
+        self._pos = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        start = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: len(self._view)}
+        self._pos = max(0, start[whence] + offset)
+        return self._pos
+
+    def readinto(self, buffer):
+        start = min(self._pos, len(self._view))
+        end = min(start + len(buffer), len(self._view))
+        out = memoryview(buffer).cast("B")
+        out[: end - start] = self._view[start:end]
+        # Patch whatever part of the WAL flags this read covers.
+        for i in range(max(start, WAL_FLAGS.start), min(end, WAL_FLAGS.stop)):
+            out[i - start] = NO_WAL[i - WAL_FLAGS.start]
+        self._pos = end
+        return end - start
 
 
 def load(image):
@@ -35,6 +74,14 @@ def load(image):
     conn = sqlite3.connect(":memory:")
     conn.deserialize(portable(image))
     return conn
+
+
+def make_portable(path):
+    """portable(), in place on a file."""
+    with open(path, "r+b") as f:
+        if f.seek(0, io.SEEK_END) >= WAL_FLAGS.stop:
+            f.seek(WAL_FLAGS.start)
+            f.write(NO_WAL)
 
 
 class Replica:
@@ -122,24 +169,33 @@ class Replica:
     def refresh(self, conn):
         """Bring the local file up to date. Needs the lock."""
         etag = self.etag
+        # Downloaded to disk next to the database, not into memory, so a big
+        # database doesn't need several times its size in RAM.
+        download = Path(f"{self.path}.download")
         try:
-            snapshot = self.storage.fetch(unless=etag)
-        except NotModified:
-            return
-        if snapshot is None:
-            if etag:
-                raise ObjectStorageError(
-                    f"{self.storage} has been deleted. Restore it, or delete "
-                    f"{self.path} to start again with an empty database."
-                )
-            return
-        logger.info("Downloaded %s %s", self.storage, snapshot.etag)
-        self.forget()
-        # Copying through SQLite, rather than swapping the file, keeps other
-        # open connections working.
-        with closing(load(snapshot.image)) as source:
-            source.backup(conn)
-        self.etag = snapshot.etag
+            try:
+                snapshot = self.storage.download(download, unless=etag)
+            except NotModified:
+                return
+            if snapshot is None:
+                if etag:
+                    raise ObjectStorageError(
+                        f"{self.storage} has been deleted. Restore it, or delete "
+                        f"{self.path} to start again with an empty database."
+                    )
+                return
+            logger.info("Downloaded %s %s", self.storage, snapshot.etag)
+            self.forget()
+            make_portable(download)
+            # Copying through SQLite, rather than swapping the file, keeps other
+            # open connections working.
+            with closing(
+                sqlite3.connect(f"file:{download}?mode=ro", uri=True)
+            ) as source:
+                source.backup(conn)
+            self.etag = snapshot.etag
+        finally:
+            download.unlink(missing_ok=True)
 
     # Transactions
 
@@ -170,7 +226,7 @@ class Replica:
     def _publish(self, conn):
         # serialize() includes this transaction's uncommitted changes. The
         # backup API doesn't: it refuses to read from an open transaction.
-        image = portable(conn.serialize())
+        image = PortableImage(conn.serialize())
         etag = self.storage.store(image, replacing=self.etag)
         logger.info("Uploaded %s %s", self.storage, etag)
         # It's saved now, whatever happens locally. Until the new ETag is
