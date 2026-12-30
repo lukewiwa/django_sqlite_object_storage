@@ -1,11 +1,28 @@
+-include .env
+export
+
+.PHONY: s3
+s3:
+	docker compose up --wait s3
+
 .PHONY: test
-test:
-	uv run tox
+test: s3
+	uv run pytest
+
+.PHONY: test-all
+test-all: s3
+	uv run tox run-parallel
+
+.PHONY: format
+format:
+	uv run ruff format .
+	uv run ruff check --fix .
 
 .PHONY: build
 build:
-	uvx --from build pyproject-build --installer uv
+	rm -rf dist
+	uv build
 
 .PHONY: deploy
-deploy:
-	uvx twine upload dist/*
+deploy: build
+	uv publish

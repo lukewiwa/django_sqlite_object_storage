@@ -1,18 +1,21 @@
 [project]
 name = "django-sqlite-object-storage"
-version = "0.1.1"
-description = "Store an sqlite database in object storage"
+version = "0.2.0"
+description = "Keep Django's SQLite database in S3, without losing writes"
 authors = [{ name = "lukewiwa", email = "luke.wiwa@gmail.com" }]
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 classifiers = [
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
-  "Operating System :: OS Independent",
+  "Operating System :: POSIX",
   "Framework :: Django",
+  "Framework :: Django :: 5.2",
+  "Framework :: Django :: 6.0",
+  "Framework :: Django :: 6.1",
 ]
-requires-python = ">=3.9"
-dependencies = ["django>=4.2", "boto3>=1.28.79"]
+requires-python = ">=3.11"
+dependencies = ["django>=5.2", "boto3>=1.36"]
 
 [project.urls]
 repository = "https://github.com/lukewiwa/django_sqlite_object_storage"
@@ -21,15 +24,11 @@ repository = "https://github.com/lukewiwa/django_sqlite_object_storage"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.pyright]
-typeCheckingMode = "basic"
+[tool.hatch.build.targets.sdist]
+include = ["django_sqlite_object_storage"]
 
-[tool.uv]
-dev-dependencies = [
-  "tox>=4.18.0",
-  "ruff>=0.6.1",
-  "pyright>=1.1.377",
-  "django-types>=0.19.1",
-  "ipython>=8.18.1",
-  "tox-uv>=1.11.2",
-]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6.1", "tox>=4.22", "tox-uv>=1.11.2"]

@@ -5,6 +5,7 @@
 	],
 	"service": "app",
 	"workspaceFolder": "/workspaces",
+	"postCreateCommand": "pip install uv && uv sync",
 	// Set *default* container specific settings.json values on container create.
 	"customizations": {
 		"vscode": {

@@ -1,40 +1,25 @@
-version: "3.8"
-
 services:
-  app:
-    container_name: django_sqlite_object_storage
-    build:
-      context: .
-      dockerfile: Dockerfile
-
+  s3:
+    image: rustfs/rustfs:1.1.0
     environment:
-      - SQLITE_OBJECT_STORAGE_BUCKET_NAME=test
-      - SQLITE_OBJECT_STORAGE_ACCESS_KEY_ID=minioadmin
-      - SQLITE_OBJECT_STORAGE_ACCESS_SECRET=minioadmin
-      - SQLITE_OBJECT_STORAGE_ENDPOINT_URL=http://localhost:9000 # local mock S3 container
-      - SQLITE_OBJECT_STORAGE_SIGNATURE_VERSION=s3v4
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - ${S3_PORT:-9000}:9000
+      - ${S3_CONSOLE_PORT:-9001}:9001
+    healthcheck:
+      test: curl -fsS http://localhost:9000/health
+      interval: 1s
+      retries: 30
 
-      # publishing
-      - TWINE_USERNAME=${TWINE_USERNAME}
-      - TWINE_PASSWORD=${TWINE_PASSWORD}
-
+  # Only used by the devcontainer. Shares a network with s3, so the tests find it
+  # on localhost:9000 there too.
+  app:
+    profiles: [devcontainer]
+    image: mcr.microsoft.com/devcontainers/python:3.13
+    network_mode: service:s3
     volumes:
       - .:/workspaces
     working_dir: /workspaces
-    entrypoint: /bin/bash
-    command: -c "sleep infinity"
-    ports:
-      - ${S3_CONSOLE_PORT:-9090}:9090
-
-  s3:
-    container_name: object-storage
-    image: minio/minio
-    network_mode: service:app
-    # volumes:
-    #   - dsos-s3-data:/data
-    depends_on:
-      - app
-    command: server /data --console-address ":9090"
-
-volumes:
-  dsos-s3-data: null
+    command: sleep infinity
