@@ -113,6 +113,7 @@ If an upload's response gets lost, the backend checks a commit ID in the object'
 - **`atomic()` blocks queue up on one machine**, even read-only ones. The wait is `OPTIONS["timeout"]`, 5 seconds by default.
 - **An error doesn't always mean it wasn't saved.** If S3 drops out mid-upload and can't be asked afterwards, there's no way to know. The next connection will show whatever S3 has.
 - **`executescript()` is refused**, because it commits behind Django's back.
+- **Leave room for two copies.** Downloads stream to disk next to the database, so the disk needs twice its size. Each write briefly holds two copies in memory, on top of your app. On a 512 MB Lambda, a 100 MB database works, with each upload taking about 1.3 seconds.
 
 ## Upgrading from 0.1
 
